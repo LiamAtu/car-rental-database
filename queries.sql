@@ -1,16 +1,12 @@
 -- Car Rental Database - Queries
--- Run after schema.sql and data.sql.
 -- Part 1 creates the view, trigger and procedure (run once).
--- Part 2 onwards are queries to run one at a time in the viva
--- (click inside a query and press Cmd + Enter).
+-- Part 2 onwards are queries
 
 USE car_rental;
 
--- =====================================================================
 -- PART 1: SETUP (view, trigger, stored procedure)
--- =====================================================================
 
--- VIEW: cars that are free to rent right now, with model details
+-- VIEW: cars that are free to rent right now, withcar model details
 DROP VIEW IF EXISTS available_cars;
 CREATE VIEW available_cars AS
 SELECT c.car_id, c.reg_number, m.make, m.model, m.category, m.daily_rate, b.name AS branch
@@ -35,12 +31,12 @@ BEGIN
 END$$
 DELIMITER ;
 
--- STORED PROCEDURE: book a car safely (this is the concurrency part)
+-- STORED PROCEDURE: book a car safely
 --   1. Start a transaction
 --   2. Lock the car's row with FOR UPDATE, so anyone else booking
 --      the same car has to wait until we finish
 --   3. Check no other rental overlaps the requested dates
---   4. Insert the rental and COMMIT, or ROLLBACK with an error
+--   4. Insert the rental and COMMIT, or ROLLBACK
 DROP PROCEDURE IF EXISTS book_car;
 DELIMITER $$
 CREATE PROCEDURE book_car(
@@ -50,15 +46,32 @@ CREATE PROCEDURE book_car(
 )
 BEGIN
     DECLARE v_rate    DECIMAL(8,2);
+    DECLARE v_status  VARCHAR(20);
     DECLARE v_clashes INT;
 
     START TRANSACTION;
 
-    -- get the car's daily rate AND lock the car's row (FOR UPDATE)
-    SELECT m.daily_rate INTO v_rate
+    -- get the car's daily rate and status AND lock the car's row (FOR UPDATE)
+    SELECT m.daily_rate, c.status INTO v_rate, v_status
     FROM Car c JOIN Car_Model m ON c.model_id = m.model_id
     WHERE c.car_id = p_car
     FOR UPDATE;
+
+    -- reject bad requests before checking for clashes
+    IF v_rate IS NULL THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Car does not exist';
+    END IF;
+
+    IF v_status = 'maintenance' THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Car is under maintenance';
+    END IF;
+
+    IF p_end <= p_start THEN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'End date must be after start date';
+    END IF;
 
     -- count bookings that overlap the requested dates
     SELECT COUNT(*) INTO v_clashes
@@ -82,9 +95,7 @@ END$$
 DELIMITER ;
 
 
--- =====================================================================
 -- PART 2: LIVE AGGREGATION
--- =====================================================================
 
 -- 1. Revenue per branch (based on where the rental was picked up)
 SELECT b.name AS branch, SUM(p.amount) AS revenue
@@ -129,9 +140,7 @@ GROUP BY r.rental_id, r.status, r.total_cost
 HAVING still_owed > 0;
 
 
--- =====================================================================
 -- PART 3: ADVANCED SQL
--- =====================================================================
 
 -- 6. Use the view
 SELECT * FROM available_cars;
@@ -181,11 +190,7 @@ UPDATE Rental SET actual_return_date = CURDATE(), status = 'completed' WHERE ren
 SELECT car_id, status, branch_id FROM Car WHERE car_id = 2;
 
 
--- =====================================================================
--- PART 4: CONCURRENCY DEMO (needs two Workbench tabs)
--- =====================================================================
--- Check the isolation level (InnoDB default is REPEATABLE-READ)
-SELECT @@transaction_isolation;
+-- PART 4: CONCURRENCY DEMO
 
 -- Copy these into two separate query tabs to show locking:
 --
@@ -200,9 +205,7 @@ SELECT @@transaction_isolation;
 --   COMMIT;   -- lock released, Tab 2 now finishes
 
 
--- =====================================================================
 -- PART 5: DURABILITY / TRANSACTIONS
--- =====================================================================
 
 -- ROLLBACK: the payment is undone as if it never happened
 START TRANSACTION;
@@ -219,9 +222,7 @@ COMMIT;
 SELECT * FROM Payment WHERE rental_id = 9;   -- 2 rows, permanent
 
 
--- =====================================================================
 -- PART 6: PHYSICAL LAYER
--- =====================================================================
 
 -- Show the indexes on Rental (primary key, foreign keys, our index)
 SHOW INDEX FROM Rental;
@@ -234,4 +235,5 @@ WHERE car_id = 1 AND start_date < '2026-12-22' AND end_date > '2026-12-20';
 -- Storage engine of each table (should all be InnoDB)
 SELECT table_name, engine
 FROM information_schema.tables
-WHERE table_schema = 'car_rental';
+WHERE table_schema = 'car_rental'
+  AND table_type = 'BASE TABLE';   -- leave out the view

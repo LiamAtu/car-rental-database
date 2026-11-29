@@ -54,6 +54,7 @@ CREATE TABLE Rental (
     actual_return_date DATE,
     total_cost         DECIMAL(10,2),
     status             VARCHAR(20) DEFAULT 'booked',
+    CHECK (end_date > start_date),
     FOREIGN KEY (customer_id)      REFERENCES Customer(customer_id),
     FOREIGN KEY (car_id)           REFERENCES Car(car_id),
     FOREIGN KEY (pickup_branch_id) REFERENCES Branch(branch_id),
